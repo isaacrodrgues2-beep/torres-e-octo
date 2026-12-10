@@ -19,7 +19,7 @@ export async function onRequestPost(context) {
       );
     }
 
-    const { items, email, recebimento } =
+    const { items, email, recebimento, totalCentavos } =
       await context.request.json();
 
     if (
@@ -56,6 +56,13 @@ export async function onRequestPost(context) {
     const preco = Math.round(
       8990 * (100 - desconto) / 100
     );
+
+    if (totalCentavos !== undefined && totalCentavos !== preco * quantidade) {
+      return Response.json(
+        { erro: "O valor da sacola mudou. Confirme o preço com a equipe." },
+        { status: 409 }
+      );
+    }
 
     const referencia = crypto.randomUUID();
 
