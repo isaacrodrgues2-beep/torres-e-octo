@@ -518,8 +518,14 @@ const torres = (() => {
     <label><input type="radio" name="recebimento" value="entrega"> Entrega em Fortaleza <small>Frete e prazo a combinar com a equipe</small></label>
   </fieldset>
   <div id="checkout-summary"></div>
+  <form id="pickup-payment" hidden>
+    <label for="pickup-email">E-mail para o pagamento</label>
+    <input type="email" id="pickup-email" autocomplete="email" required>
+    <button class="button full" type="submit">Pagar com Mercado Pago</button>
+  </form>
+  <p id="pickup-payment-status" role="status"></p>
   <a class="button full quote-link" id="ask-quote" target="_blank" rel="noopener noreferrer">Enviar pedido pelo WhatsApp</a>
-  <p>Envie a mensagem no WhatsApp para a equipe confirmar disponibilidade, valor e pagamento.</p>
+  <p id="quote-instructions">Envie a mensagem no WhatsApp para a equipe confirmar disponibilidade, valor e pagamento.</p>
   <button class="continue-shopping" type="button" id="back-to-cart">Voltar à sacola</button>
 </dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -662,6 +668,11 @@ $('open-cart').addEventListener('click',()=>{renderCart();openDialog('cart-dialo
 function updateCheckout() {
   const subtotal = money(totals().subtotal);
   const pickup = receiving === 'retirada';
+  const onlinePickup = pickup && pickupTestEnabled;
+  $('pickup-payment').hidden = !onlinePickup;
+  $('ask-quote').style.display = onlinePickup ? 'none' : '';
+  $('quote-instructions').hidden = onlinePickup;
+  $('pickup-payment-status').textContent = '';
   const items = cart.map(item => {
     const product = products.find(p => p.id === item.id);
     const variant = item.variant ? ' (' + item.variant + ')' : '';
@@ -672,7 +683,8 @@ function updateCheckout() {
   });
   const itemRows = items.map(({label, amount}) => '<div class="checkout-line"><span>' + esc(label) + '</span><span>' + esc(amount) + '</span></div>').join('');
   const freightRow = pickup ? '' : '<div class="checkout-line"><span>Frete</span><span>A combinar</span></div>';
-  $('checkout-summary').innerHTML = itemRows + '<div class="checkout-line checkout-subtotal"><strong>Subtotal dos produtos</strong><strong>' + esc(subtotal) + '</strong></div>' + freightRow;
+  const paymentTotal = onlinePickup ? '<div class="checkout-line"><strong>Total com desconto (' + totals().pct + '%)</strong><strong>' + esc(money(pickupTotalCents() / 100)) + '</strong></div>' : '';
+  $('checkout-summary').innerHTML = itemRows + '<div class="checkout-line checkout-subtotal"><strong>Subtotal dos produtos</strong><strong>' + esc(subtotal) + '</strong></div>' + paymentTotal + freightRow;
 
   const message = [
     'Olá! Quero fazer este pedido na Torres × OCTO:',
@@ -692,6 +704,47 @@ function showCheckout() {
   updateCheckout();
   openDialog('checkout-dialog');
 }
+
+const pickupTestEnabled = new URLSearchParams(location.search).get('checkout') === 'teste';
+
+function pickupTotalCents() {
+  const { pct } = totals();
+  return cart.reduce((sum, item) => {
+    const price = products.find(product => product.id === item.id).price;
+    return sum + Math.round(Math.round(price * 100) * (100 - pct) / 100) * item.qty;
+  }, 0);
+}
+
+$('pickup-payment').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!pickupTestEnabled || receiving !== 'retirada' || !cart.length) return;
+
+  const controls = $('checkout-dialog').querySelectorAll('button, input');
+  const status = $('pickup-payment-status');
+  controls.forEach(control => { control.disabled = true; });
+  status.textContent = 'Abrindo o Mercado Pago…';
+  try {
+    const response = await fetch('/api/pagamento', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: cart.map(({ id, qty }) => ({ id, qty })),
+        email: $('pickup-email').value.trim(),
+        recebimento: 'retirada',
+        totalCentavos: pickupTotalCents()
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.checkout_url) {
+      throw new Error(result.erro || 'Não foi possível abrir o pagamento.');
+    }
+    location.assign(result.checkout_url);
+  } catch (error) {
+    status.textContent = error.message || 'Tente novamente em instantes.';
+  } finally {
+    controls.forEach(control => { control.disabled = false; });
+  }
+});
 
 document.querySelectorAll('[name=recebimento]').forEach(input => {
   input.addEventListener('change', () => {
